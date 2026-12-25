@@ -65,6 +65,10 @@ public enum RegistryValueType
 
 public interface IRegistryService
 {
+    bool SubKeyExists(RegistryHiveKind hive, string subKeyPath);
+    void CreateSubKey(RegistryHiveKind hive, string subKeyPath);
+    void DeleteSubKeyTree(RegistryHiveKind hive, string subKeyPath);
+
     bool ValueExists(RegistryHiveKind hive, string subKeyPath, string valueName);
     object? GetValue(RegistryHiveKind hive, string subKeyPath, string valueName);
     void SetValue(RegistryHiveKind hive, string subKeyPath, string valueName, object value, RegistryValueType valueType);
@@ -77,6 +81,14 @@ public interface ISoftwareProvider
     Task<bool> CanHandleAsync(SoftwareItemConfig item, TaskExecutionContext context, CancellationToken cancellationToken = default);
     Task<bool> IsInstalledAsync(SoftwareItemConfig item, TaskExecutionContext context, CancellationToken cancellationToken = default);
     Task<TaskExecutionResult> InstallAsync(SoftwareItemConfig item, TaskExecutionContext context, CancellationToken cancellationToken = default);
+}
+
+public interface ISystemRestorePointService
+{
+    Task<(bool Succeeded, string Message)> TryCreateRestorePointAsync(
+        string description,
+        bool dryRun,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IBackupStore

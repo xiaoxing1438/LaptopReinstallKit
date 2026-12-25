@@ -19,14 +19,22 @@ public sealed class HybridSoftwareInstaller
         TaskExecutionContext context,
         CancellationToken cancellationToken = default)
     {
-        var candidates = item.Source switch
+        var strategy = context.Settings.PreferLocalInstaller && context.Settings.InstallStrategy == GlobalInstallStrategy.PreferWinget
+            ? GlobalInstallStrategy.PreferLocal
+            : context.Settings.InstallStrategy;
+
+        ISoftwareProvider[] candidates = strategy switch
         {
-            SoftwareSourceMode.Winget => new[] { _wingetProvider },
-            SoftwareSourceMode.Local => new[] { _localProvider },
-            SoftwareSourceMode.Hybrid => context.Settings.PreferLocalInstaller
-                ? new[] { _localProvider, _wingetProvider }
-                : new[] { _wingetProvider, _localProvider },
-            _ => new[] { _wingetProvider, _localProvider }
+            GlobalInstallStrategy.LocalOnly => [_localProvider],
+            _ => item.Source switch
+            {
+                SoftwareSourceMode.Winget => [_wingetProvider],
+                SoftwareSourceMode.Local => [_localProvider],
+                SoftwareSourceMode.Hybrid => strategy == GlobalInstallStrategy.PreferLocal
+                    ? [_localProvider, _wingetProvider]
+                    : [_wingetProvider, _localProvider],
+                _ => [_wingetProvider, _localProvider]
+            }
         };
 
         var available = new List<ISoftwareProvider>();
@@ -82,7 +90,7 @@ public sealed class HybridSoftwareInstaller
                 $"software.{item.Id}",
                 item.Name,
                 ExecutionOutcome.Failed,
-                "未找到可用的安装源（请检查 Winget ID 或本地安装包路径）");
+                "未找到可用的安装源（请检查 Winget ID、网络或本地安装包路径）");
         }
 
         TaskExecutionResult? lastFailure = null;
@@ -104,5 +112,58 @@ public sealed class HybridSoftwareInstaller
             item.Name,
             ExecutionOutcome.Failed,
             "所有安装源均失败");
+    }
+
+    public static IReadOnlyList<SoftwareItemConfig> DiscoverExtraLocalInstallers(
+        SetupProfile profile,
+        string baseDirectory)
+    {
+        var dir = Path.IsPathRooted(profile.Settings.LocalInstallerDirectory)
+            ? profile.Settings.LocalInstallerDirectory
+            : Path.GetFullPath(Path.Combine(baseDirectory, profile.Settings.LocalInstallerDirectory));
+
+        if (!Directory.Exists(dir))
+        {
+            return [];
+        }
+
+        var configuredFiles = profile.Software
+            .Where(s => !string.IsNullOrWhiteSpace(s.LocalInstaller?.FileName))
+            .Select(s => s.LocalInstaller!.FileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var discovered = new List<SoftwareItemConfig>();
+        foreach (var file in Directory.GetFiles(dir, "*.*", SearchOption.TopDirectoryOnly))
+        {
+            var ext = Path.GetExtension(file);
+            if (!ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".msi", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var fileName = Path.GetFileName(file);
+            if (configuredFiles.Contains(fileName))
+            {
+                continue;
+            }
+
+            var stem = Path.GetFileNameWithoutExtension(file);
+            discovered.Add(new SoftwareItemConfig
+            {
+                Id = $"local.{stem}",
+                Name = $"{stem} (本地发现)",
+                Category = "本地离线包",
+                Enabled = false,
+                Source = SoftwareSourceMode.Local,
+                LocalInstaller = new LocalInstallerConfig
+                {
+                    FileName = fileName,
+                    SilentArgs = ext.Equals(".msi", StringComparison.OrdinalIgnoreCase) ? "/qn /norestart" : "/S"
+                }
+            });
+        }
+
+        return discovered;
     }
 }

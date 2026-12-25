@@ -29,9 +29,10 @@ project.lock.json
 project.fragment.lock.json
 artifacts/
 
-# Runtime generated data (logs, registry backups, local offline installers)
+# Runtime generated data (logs, registry backups, migration backups, local offline installers)
 logs/
 backups/
+migration-backup/
 installers/*
 !installers/.gitkeep
 profiles/*.local.json
