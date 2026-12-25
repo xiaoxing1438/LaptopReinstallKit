@@ -1,24 +1,37 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using LaptopReinstallKit.Core.Abstractions;
 using LaptopReinstallKit.Core.Models;
 using LaptopReinstallKit.Core.Services;
 using LaptopReinstallKit.Modules;
+using LaptopReinstallKit.Modules.Infrastructure;
 
 namespace LaptopReinstallKit.App.ViewModels;
+
+public sealed record ProfileOption(string DisplayName, string FilePath)
+{
+    public override string ToString() => DisplayName;
+}
+
+public sealed record StrategyOption(string DisplayName, GlobalInstallStrategy Value)
+{
+    public override string ToString() => DisplayName;
+}
 
 public sealed class TaskItemViewModel : INotifyPropertyChanged
 {
     private bool _isSelected;
     private string _statusText = "待扫描";
-    private string _detailText = string.Empty;
+    private string _detailText;
 
     public TaskItemViewModel(TaskMetadata metadata, bool isSelected)
     {
         Metadata = metadata;
         _isSelected = isSelected;
+        _detailText = metadata.Description;
     }
 
     public TaskMetadata Metadata { get; }
@@ -41,15 +54,8 @@ public sealed class TaskItemViewModel : INotifyPropertyChanged
         set { _detailText = value; OnPropertyChanged(); }
     }
 
-    public string CategoryDisplay => Metadata.Category switch
-    {
-        TaskCategory.Software => "软件装机",
-        TaskCategory.SystemTweak => "系统优化",
-        TaskCategory.PrivacyDebloat => "隐私精简",
-        TaskCategory.LaptopPower => "笔记本电源",
-        TaskCategory.BackupRestore => "备份恢复",
-        _ => Metadata.Category.ToString()
-    };
+    public string AdminDisplay => Metadata.RequiresAdmin ? "是" : "否";
+    public string RevertDisplay => Metadata.SupportsRevert ? "支持" : "不支持";
 
     public string RiskDisplay => Metadata.RiskLevel switch
     {
@@ -67,6 +73,7 @@ public sealed class TaskItemViewModel : INotifyPropertyChanged
 public sealed class SoftwareItemViewModel : INotifyPropertyChanged
 {
     private bool _isSelected;
+    private string _statusText = "未检测";
 
     public SoftwareItemViewModel(SoftwareItemConfig config)
     {
@@ -87,6 +94,12 @@ public sealed class SoftwareItemViewModel : INotifyPropertyChanged
         }
     }
 
+    public string StatusText
+    {
+        get => _statusText;
+        set { _statusText = value; OnPropertyChanged(); }
+    }
+
     public string SourceDisplay => Config.Source switch
     {
         SoftwareSourceMode.Hybrid => "混合 (Winget + 本地)",
@@ -103,22 +116,47 @@ public sealed class SoftwareItemViewModel : INotifyPropertyChanged
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     private readonly string _baseDirectory;
-    private readonly TaskOrchestrator _orchestrator;
+    private readonly RuntimeServices _services;
     private SetupProfile _currentProfile = new();
+    private ProfileOption? _selectedProfileOption;
+    private StrategyOption _selectedStrategy;
+    private RunBackupSummary? _selectedBackupRun;
     private bool _isBusy;
     private string _profilePath = string.Empty;
-    private string _statusMessage = "就绪 — 可先点击“扫描当前状态”安全检测本机状态。";
+    private string _statusMessage = "就绪 — 可先点击“扫描现状”安全检测本机状态。";
+    private List<string> _lastFailedIds = [];
 
     public MainViewModel()
     {
         _baseDirectory = ResolveWorkspaceRoot();
-        _orchestrator = ModuleRegistry.CreateDefaultOrchestrator(_baseDirectory);
-        _profilePath = Path.Combine(_baseDirectory, "profiles", "default.laptop.json");
+        _services = ModuleRegistry.CreateRuntimeServices(_baseDirectory);
+
+        InstallStrategies =
+        [
+            new StrategyOption("优先 Winget 在线（失败自动回退本地）", GlobalInstallStrategy.PreferWinget),
+            new StrategyOption("优先本地离线包（缺失时走 Winget）", GlobalInstallStrategy.PreferLocal),
+            new StrategyOption("仅使用本地离线安装包（无网装机）", GlobalInstallStrategy.LocalOnly)
+        ];
+        _selectedStrategy = InstallStrategies[0];
     }
 
-    public ObservableCollection<TaskItemViewModel> Tasks { get; } = [];
+    public string BaseDirectory => _baseDirectory;
+    public bool IsAdmin => WindowsSystemRestorePointService.IsRunningAsAdministrator();
+    public string ElevationStatusText => IsAdmin ? "权限：管理员（完整功能可用）" : "权限：标准用户（部分系统项需提权）";
+
+    public ObservableCollection<ProfileOption> AvailableProfiles { get; } = [];
+    public IReadOnlyList<StrategyOption> InstallStrategies { get; }
+
     public ObservableCollection<SoftwareItemViewModel> SoftwareItems { get; } = [];
+    public ObservableCollection<TaskItemViewModel> SystemTweakTasks { get; } = [];
+    public ObservableCollection<TaskItemViewModel> PrivacyDebloatTasks { get; } = [];
+    public ObservableCollection<TaskItemViewModel> LaptopPowerTasks { get; } = [];
+    public ObservableCollection<PersonalConfigMapping> PersonalConfigs { get; } = [];
+    public ObservableCollection<RunBackupSummary> BackupRuns { get; } = [];
     public ObservableCollection<string> Logs { get; } = [];
+
+    private IEnumerable<TaskItemViewModel> AllTaskViewModels =>
+        SystemTweakTasks.Concat(PrivacyDebloatTasks).Concat(LaptopPowerTasks);
 
     public bool IsBusy
     {
@@ -128,17 +166,102 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _isBusy = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsNotBusy));
+            OnPropertyChanged(nameof(CanRetryFailed));
         }
     }
 
     public bool IsNotBusy => !_isBusy;
+    public bool CanRetryFailed => !_isBusy && _lastFailedIds.Count > 0;
+    public string RetryFailedLabel => _lastFailedIds.Count > 0 ? $"仅重试失败项 ({_lastFailedIds.Count})" : "仅重试失败项";
+
+    public ProfileOption? SelectedProfileOption
+    {
+        get => _selectedProfileOption;
+        set
+        {
+            if (_selectedProfileOption == value) return;
+            _selectedProfileOption = value;
+            OnPropertyChanged();
+            if (value is not null && File.Exists(value.FilePath))
+            {
+                _ = LoadProfileAsync(value.FilePath);
+            }
+        }
+    }
+
+    public StrategyOption SelectedStrategy
+    {
+        get => _selectedStrategy;
+        set
+        {
+            _selectedStrategy = value;
+            _currentProfile.Settings.InstallStrategy = value.Value;
+            _currentProfile.Settings.PreferLocalInstaller = value.Value == GlobalInstallStrategy.PreferLocal;
+            OnPropertyChanged();
+        }
+    }
+
+    public RunBackupSummary? SelectedBackupRun
+    {
+        get => _selectedBackupRun;
+        set { _selectedBackupRun = value; OnPropertyChanged(); }
+    }
 
     public string ProfileName => _currentProfile.Name;
+    public string ProfileDescription => _currentProfile.Description;
 
     public string ProfilePath
     {
         get => _profilePath;
         set { _profilePath = value; OnPropertyChanged(); }
+    }
+
+    public bool CreateRestorePointBeforeApply
+    {
+        get => _currentProfile.Settings.CreateRestorePointBeforeApply;
+        set { _currentProfile.Settings.CreateRestorePointBeforeApply = value; OnPropertyChanged(); }
+    }
+
+    public string LocalInstallerDirectory
+    {
+        get => _currentProfile.Settings.LocalInstallerDirectory;
+        set { _currentProfile.Settings.LocalInstallerDirectory = value; OnPropertyChanged(); }
+    }
+
+    public string CustomInstallRoot
+    {
+        get => _currentProfile.Settings.CustomInstallRoot ?? string.Empty;
+        set { _currentProfile.Settings.CustomInstallRoot = value; OnPropertyChanged(); }
+    }
+
+    public string BackupDirectory
+    {
+        get => _currentProfile.Backup.BackupDirectory;
+        set { _currentProfile.Backup.BackupDirectory = value; OnPropertyChanged(); }
+    }
+
+    public bool BackupIncludeDrivers
+    {
+        get => _currentProfile.Backup.IncludeDrivers;
+        set { _currentProfile.Backup.IncludeDrivers = value; OnPropertyChanged(); }
+    }
+
+    public bool BackupIncludeWifi
+    {
+        get => _currentProfile.Backup.IncludeWifiProfiles;
+        set { _currentProfile.Backup.IncludeWifiProfiles = value; OnPropertyChanged(); }
+    }
+
+    public bool BackupIncludeEnv
+    {
+        get => _currentProfile.Backup.IncludeEnvironmentVariables;
+        set { _currentProfile.Backup.IncludeEnvironmentVariables = value; OnPropertyChanged(); }
+    }
+
+    public bool BackupIncludeConfigs
+    {
+        get => _currentProfile.Backup.IncludePersonalConfigs;
+        set { _currentProfile.Backup.IncludePersonalConfigs = value; OnPropertyChanged(); }
     }
 
     public string StatusMessage
@@ -149,44 +272,136 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public async Task InitializeAsync()
     {
-        if (File.Exists(ProfilePath))
+        RefreshProfileList();
+        var defaultOption = AvailableProfiles.FirstOrDefault(p => p.FilePath.EndsWith("default.laptop.json", StringComparison.OrdinalIgnoreCase))
+            ?? AvailableProfiles.FirstOrDefault();
+
+        if (defaultOption is not null)
         {
-            _currentProfile = await ProfileLoader.LoadFromFileAsync(ProfilePath);
-            AppendLog($"已加载方案：{_currentProfile.Name} ({ProfilePath})");
+            _selectedProfileOption = defaultOption;
+            OnPropertyChanged(nameof(SelectedProfileOption));
+            await LoadProfileAsync(defaultOption.FilePath);
         }
         else
         {
             _currentProfile = new SetupProfile { Name = "内置默认方案" };
-            AppendLog("未找到默认方案文件，已使用内置空方案。");
+            ReloadCollectionsFromProfile();
+            await ScanTasksAsync();
         }
 
-        OnPropertyChanged(nameof(ProfileName));
-        ReloadCollectionsFromProfile();
-        await ScanAsync();
+        await RefreshBackupRunsAsync();
     }
 
-    public async Task ScanAsync()
+    public void RefreshProfileList()
+    {
+        AvailableProfiles.Clear();
+        var profilesDir = Path.Combine(_baseDirectory, "profiles");
+        if (!Directory.Exists(profilesDir)) return;
+
+        foreach (var file in Directory.GetFiles(profilesDir, "*.json").OrderBy(f => f))
+        {
+            var label = Path.GetFileNameWithoutExtension(file) switch
+            {
+                "default.laptop" => "通用笔记本默认方案 (default.laptop.json)",
+                "ultrabook.battery" => "轻薄本续航优先 (ultrabook.battery.json)",
+                "gaming.performance" => "游戏本性能释放 (gaming.performance.json)",
+                var other => other
+            };
+            AvailableProfiles.Add(new ProfileOption(label, file));
+        }
+    }
+
+    public async Task LoadProfileAsync(string filePath)
     {
         IsBusy = true;
-        StatusMessage = "正在只读扫描当前系统状态...";
         try
         {
-            var ctx = CreateContext(dryRun: true);
-            var report = await _orchestrator.ScanAllAsync(_currentProfile, ctx);
-            var map = report.ToDictionary(r => r.Metadata.Id, StringComparer.OrdinalIgnoreCase);
+            _currentProfile = await ProfileLoader.LoadFromFileAsync(filePath);
+            ProfilePath = filePath;
+            AppendLog($"已加载配置方案：{_currentProfile.Name} ({filePath})");
+            SyncProfileSettingsToProperties();
+            ReloadCollectionsFromProfile();
+            await ScanTasksCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"加载方案失败：{ex.Message}");
+            StatusMessage = $"加载方案失败：{ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
-            foreach (var vm in Tasks)
+    public async Task SaveProfileAsync(string targetPath)
+    {
+        SyncSelectionsToProfile();
+        await ProfileLoader.SaveToFileAsync(_currentProfile, targetPath);
+        ProfilePath = targetPath;
+        AppendLog($"已保存配置方案到：{targetPath}");
+        StatusMessage = $"方案已保存：{Path.GetFileName(targetPath)}";
+        RefreshProfileList();
+    }
+
+    public async Task ScanTasksAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            await ScanTasksCoreAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task ScanTasksCoreAsync()
+    {
+        StatusMessage = "正在只读扫描当前系统优化项状态...";
+        var ctx = CreateContext(dryRun: true);
+        var report = await _services.Orchestrator.ScanAllAsync(_currentProfile, ctx);
+        var map = report.ToDictionary(r => r.Metadata.Id, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var vm in AllTaskViewModels)
+        {
+            if (map.TryGetValue(vm.Metadata.Id, out var scan))
             {
-                if (map.TryGetValue(vm.Metadata.Id, out var scan))
+                vm.StatusText = scan.CheckResult.Summary;
+                vm.DetailText = string.IsNullOrWhiteSpace(scan.CheckResult.CurrentValue)
+                    ? scan.Metadata.Description
+                    : $"当前：{scan.CheckResult.CurrentValue} | 目标：{scan.CheckResult.DesiredValue}";
+            }
+        }
+
+        StatusMessage = $"系统扫描完成（优化项 {AllTaskViewModels.Count()} 项，软件清单 {SoftwareItems.Count} 项）";
+        AppendLog(StatusMessage);
+    }
+
+    public async Task ScanSoftwareAsync()
+    {
+        IsBusy = true;
+        StatusMessage = "正在通过 Winget 与本地目录检测软件安装状态...";
+        try
+        {
+            SyncSelectionsToProfile();
+            var ctx = CreateContext(dryRun: true);
+            var report = await _services.Orchestrator.ScanSoftwareAsync(_currentProfile, ctx);
+            var map = report.ToDictionary(r => r.Config.Id, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var vm in SoftwareItems)
+            {
+                if (map.TryGetValue(vm.Config.Id, out var item))
                 {
-                    vm.StatusText = scan.CheckResult.Summary;
-                    vm.DetailText = string.IsNullOrWhiteSpace(scan.CheckResult.CurrentValue)
-                        ? scan.Metadata.Description
-                        : $"当前：{scan.CheckResult.CurrentValue} | 目标：{scan.CheckResult.DesiredValue}";
+                    vm.StatusText = item.IsInstalled
+                        ? "已安装"
+                        : item.HasLocalInstaller ? "未安装（本地包就绪）" : "未安装";
                 }
             }
 
-            StatusMessage = $"扫描完成（共 {Tasks.Count} 项优化任务，{SoftwareItems.Count} 项软件配置）";
+            var installedCount = report.Count(r => r.IsInstalled);
+            StatusMessage = $"软件状态检测完成：已安装 {installedCount}/{report.Count} 款";
             AppendLog(StatusMessage);
         }
         finally
@@ -195,27 +410,42 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task RunSelectedAsync(bool dryRun)
+    public void DiscoverLocalInstallers()
+    {
+        SyncSelectionsToProfile();
+        var found = HybridSoftwareInstaller.DiscoverExtraLocalInstallers(_currentProfile, _baseDirectory);
+        var added = 0;
+        foreach (var item in found)
+        {
+            if (_currentProfile.Software.All(s => !s.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                _currentProfile.Software.Add(item);
+                SoftwareItems.Add(new SoftwareItemViewModel(item) { StatusText = "本地离线包就绪" });
+                added++;
+            }
+        }
+
+        StatusMessage = added > 0 ? $"从本地目录新发现了 {added} 个离线安装包" : "未在本地目录发现新的未配置安装包";
+        AppendLog(StatusMessage);
+    }
+
+    public async Task CheckWingetAsync()
     {
         IsBusy = true;
-        StatusMessage = dryRun ? "正在生成演练计划 (Dry-Run)..." : "正在执行已勾选项目...";
+        StatusMessage = "正在检测 Winget 环境并更新源...";
         try
         {
-            SyncSelectionsToProfile();
-            var ctx = CreateContext(dryRun);
-            var report = await _orchestrator.ExecuteProfileAsync(_currentProfile, ctx);
-
-            var succeeded = report.Results.Count(r => r.Outcome is ExecutionOutcome.Succeeded or ExecutionOutcome.DryRunPlanned);
-            var skipped = report.Results.Count(r => r.Outcome == ExecutionOutcome.Skipped);
-            var failed = report.Results.Count(r => r.Outcome == ExecutionOutcome.Failed);
-
-            StatusMessage = dryRun
-                ? $"演练完成：计划执行 {succeeded} 项，跳过 {skipped} 项，失败 {failed} 项"
-                : $"执行完成（RunId={report.RunId}）：成功 {succeeded} 项，跳过 {skipped} 项，失败 {failed} 项";
-
-            if (!dryRun)
+            var report = await _services.WingetEnvironment.CheckAsync();
+            AppendLog($"[Winget] {report.Summary}");
+            if (report.IsAvailable)
             {
-                await ScanAsync();
+                var (_, updateMsg) = await _services.WingetEnvironment.InitializeSourcesAsync(dryRun: false);
+                AppendLog($"[Winget] {updateMsg}");
+                StatusMessage = $"{report.Summary} — {updateMsg}";
+            }
+            else
+            {
+                StatusMessage = report.Summary;
             }
         }
         finally
@@ -224,14 +454,189 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public bool SelectedTasksRequireAdmin()
+    {
+        return AllTaskViewModels.Any(t => t.IsSelected && t.Metadata.RequiresAdmin);
+    }
+
+    public async Task RunSelectedAsync(bool dryRun, bool retryFailedOnly = false)
+    {
+        IsBusy = true;
+        StatusMessage = dryRun ? "正在生成演练计划 (Dry-Run)..." : "正在执行已勾选的安装与优化项...";
+        try
+        {
+            SyncSelectionsToProfile();
+            var onlyIds = retryFailedOnly && _lastFailedIds.Count > 0
+                ? _lastFailedIds.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+
+            var ctx = CreateContext(dryRun);
+            var report = await _services.Orchestrator.ExecuteProfileAsync(_currentProfile, ctx, onlyIds);
+
+            var succeeded = report.Results.Count(r => r.Outcome is ExecutionOutcome.Succeeded or ExecutionOutcome.DryRunPlanned);
+            var skipped = report.Results.Count(r => r.Outcome == ExecutionOutcome.Skipped);
+            var failed = report.FailedResults.Count;
+
+            if (!dryRun)
+            {
+                _lastFailedIds = report.FailedResults.Select(f => f.TaskId).ToList();
+                OnPropertyChanged(nameof(CanRetryFailed));
+                OnPropertyChanged(nameof(RetryFailedLabel));
+            }
+
+            StatusMessage = dryRun
+                ? $"演练完成：计划执行 {succeeded} 项，跳过 {skipped} 项，失败 {failed} 项"
+                : $"执行完成（RunId={report.RunId}）：成功 {succeeded} 项，跳过 {skipped} 项，失败 {failed} 项";
+
+            if (!dryRun)
+            {
+                await ScanTasksCoreAsync();
+                await RefreshBackupRunsAsync();
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task GenerateBatteryReportAsync()
+    {
+        IsBusy = true;
+        StatusMessage = "正在生成笔记本电池健康报告...";
+        try
+        {
+            var res = await _services.BatteryReport.GenerateAsync(Path.Combine(_baseDirectory, "logs"));
+            AppendLog($"[电池报告] {res.Message}");
+            StatusMessage = res.Message;
+            if (res.Succeeded && File.Exists(res.OutputPath))
+            {
+                Process.Start(new ProcessStartInfo(res.OutputPath) { UseShellExecute = true });
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task RunMigrationBackupAsync(bool isExport, bool dryRun)
+    {
+        IsBusy = true;
+        StatusMessage = isExport
+            ? (dryRun ? "正在演练预览重装前备份..." : "正在执行重装前备份导出...")
+            : (dryRun ? "正在演练预览重装后恢复..." : "正在执行重装后数据恢复...");
+        try
+        {
+            _currentProfile.Backup.PersonalConfigs = PersonalConfigs.ToList();
+            var results = isExport
+                ? await _services.MigrationBackup.ExportAllAsync(_currentProfile.Backup, _baseDirectory, dryRun, AppendLog)
+                : await _services.MigrationBackup.RestoreAllAsync(_currentProfile.Backup, _baseDirectory, dryRun, AppendLog);
+
+            var ok = results.Count(r => r.Succeeded);
+            StatusMessage = $"{(isExport ? "备份导出" : "重装恢复")}{(dryRun ? "演练" : string.Empty)}完成：成功 {ok}/{results.Count} 项";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task RefreshBackupRunsAsync()
+    {
+        var runs = await _services.BackupStore.ListRunsAsync();
+        BackupRuns.Clear();
+        foreach (var r in runs)
+        {
+            BackupRuns.Add(r);
+        }
+        SelectedBackupRun = BackupRuns.FirstOrDefault();
+    }
+
+    public async Task RevertSelectedRunAsync(bool dryRun)
+    {
+        if (SelectedBackupRun is null) return;
+        IsBusy = true;
+        StatusMessage = dryRun ? "正在演练回滚..." : $"正在回滚批次 {SelectedBackupRun.RunId}...";
+        try
+        {
+            var ctx = CreateContext(dryRun);
+            var results = await _services.Orchestrator.RevertRunAsync(SelectedBackupRun.RunId, ctx);
+            foreach (var r in results)
+            {
+                AppendLog($"[回滚:{r.Outcome}] {r.TaskName} -> {r.Message}");
+            }
+
+            StatusMessage = $"回滚{(dryRun ? "演练" : string.Empty)}完成：处理 {results.Count} 项";
+            if (!dryRun)
+            {
+                await ScanTasksCoreAsync();
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public void OpenDirectoryInExplorer(string subFolder)
+    {
+        var full = Path.Combine(_baseDirectory, subFolder);
+        Directory.CreateDirectory(full);
+        Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
+    }
+
+    public void RestartAsAdministrator()
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe)) return;
+        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
+        System.Windows.Application.Current.Shutdown();
+    }
+
+    public void ClearLogs() => Logs.Clear();
+
+    private void SyncProfileSettingsToProperties()
+    {
+        OnPropertyChanged(nameof(ProfileName));
+        OnPropertyChanged(nameof(ProfileDescription));
+        OnPropertyChanged(nameof(CreateRestorePointBeforeApply));
+        OnPropertyChanged(nameof(LocalInstallerDirectory));
+        OnPropertyChanged(nameof(CustomInstallRoot));
+        OnPropertyChanged(nameof(BackupDirectory));
+        OnPropertyChanged(nameof(BackupIncludeDrivers));
+        OnPropertyChanged(nameof(BackupIncludeWifi));
+        OnPropertyChanged(nameof(BackupIncludeEnv));
+        OnPropertyChanged(nameof(BackupIncludeConfigs));
+
+        _selectedStrategy = InstallStrategies.FirstOrDefault(s => s.Value == _currentProfile.Settings.InstallStrategy)
+            ?? InstallStrategies[0];
+        OnPropertyChanged(nameof(SelectedStrategy));
+    }
+
     private void ReloadCollectionsFromProfile()
     {
-        Tasks.Clear();
+        SystemTweakTasks.Clear();
+        PrivacyDebloatTasks.Clear();
+        LaptopPowerTasks.Clear();
+
         var enabledTasks = _currentProfile.Tasks.ToDictionary(t => t.Id, t => t.Enabled, StringComparer.OrdinalIgnoreCase);
-        foreach (var task in _orchestrator.RegisteredTasks.OrderBy(t => t.Metadata.Category).ThenBy(t => t.Metadata.Id))
+        foreach (var task in _services.Orchestrator.RegisteredTasks.OrderBy(t => t.Metadata.Id))
         {
             var selected = enabledTasks.TryGetValue(task.Metadata.Id, out var isEnabled) && isEnabled;
-            Tasks.Add(new TaskItemViewModel(task.Metadata, selected));
+            var vm = new TaskItemViewModel(task.Metadata, selected);
+            switch (task.Metadata.Category)
+            {
+                case TaskCategory.SystemTweak:
+                    SystemTweakTasks.Add(vm);
+                    break;
+                case TaskCategory.PrivacyDebloat:
+                    PrivacyDebloatTasks.Add(vm);
+                    break;
+                case TaskCategory.LaptopPower:
+                    LaptopPowerTasks.Add(vm);
+                    break;
+            }
         }
 
         SoftwareItems.Clear();
@@ -239,13 +644,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             SoftwareItems.Add(new SoftwareItemViewModel(sw));
         }
+
+        PersonalConfigs.Clear();
+        foreach (var cfg in _currentProfile.Backup.PersonalConfigs)
+        {
+            PersonalConfigs.Add(cfg);
+        }
     }
 
     private void SyncSelectionsToProfile()
     {
-        _currentProfile.Tasks = Tasks
-            .Select(t => new TaskItemConfig { Id = t.Metadata.Id, Enabled = t.IsSelected })
+        var existingParams = _currentProfile.Tasks
+            .ToDictionary(t => t.Id, t => t.Parameters, StringComparer.OrdinalIgnoreCase);
+
+        _currentProfile.Tasks = AllTaskViewModels
+            .Select(t => new TaskItemConfig
+            {
+                Id = t.Metadata.Id,
+                Enabled = t.IsSelected,
+                Parameters = existingParams.TryGetValue(t.Metadata.Id, out var p) ? p : null
+            })
             .ToList();
+
+        _currentProfile.Backup.PersonalConfigs = PersonalConfigs.ToList();
     }
 
     private TaskExecutionContext CreateContext(bool dryRun) => new(
