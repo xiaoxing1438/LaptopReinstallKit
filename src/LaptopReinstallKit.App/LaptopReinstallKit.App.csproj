@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>LaptopReinstallKit.App</RootNamespace>
+    <AssemblyName>LaptopReinstallKit</AssemblyName>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LaptopReinstallKit.Core\LaptopReinstallKit.Core.csproj" />
+    <ProjectReference Include="..\LaptopReinstallKit.Modules\LaptopReinstallKit.Modules.csproj" />
+  </ItemGroup>
+</Project>
