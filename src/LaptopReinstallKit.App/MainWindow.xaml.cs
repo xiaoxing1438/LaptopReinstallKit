@@ -1,6 +1,9 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using LaptopReinstallKit.App.ViewModels;
+using LaptopReinstallKit.Core.Models;
 using Microsoft.Win32;
 
 namespace LaptopReinstallKit.App;
@@ -19,6 +22,36 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         await _viewModel.InitializeAsync();
+    }
+
+    private void OnJumpSoftware(object sender, MouseButtonEventArgs e) => _viewModel.ActiveSection = "Software";
+    private void OnJumpSystem(object sender, MouseButtonEventArgs e) => _viewModel.ActiveSection = "SystemTweaks";
+    private void OnJumpLaptop(object sender, MouseButtonEventArgs e) => _viewModel.ActiveSection = "LaptopPower";
+    private void OnJumpBackup(object sender, MouseButtonEventArgs e) => _viewModel.ActiveSection = "BackupRestore";
+
+    private void OnToggleLogDrawerClick(object sender, RoutedEventArgs e) =>
+        _viewModel.IsLogDrawerOpen = !_viewModel.IsLogDrawerOpen;
+
+    private void OnSelectAllSoftwareClick(object sender, RoutedEventArgs e) => _viewModel.SetSoftwareSelectionAll(true);
+    private void OnUnselectAllSoftwareClick(object sender, RoutedEventArgs e) => _viewModel.SetSoftwareSelectionAll(false);
+
+    private void OnSelectAllSystemClick(object sender, RoutedEventArgs e) =>
+        _viewModel.SetTaskListSelection(_viewModel.FilteredSystemTweakTasks, selected: true);
+
+    private void OnSelectPendingSystemClick(object sender, RoutedEventArgs e) =>
+        _viewModel.SetTaskListSelection(_viewModel.FilteredSystemTweakTasks, selected: true, onlyNotApplied: true);
+
+    private void OnUnselectAllSystemClick(object sender, RoutedEventArgs e) =>
+        _viewModel.SetTaskListSelection(_viewModel.FilteredSystemTweakTasks, selected: false);
+
+    private void OnAddPersonalConfigClick(object sender, RoutedEventArgs e) => _viewModel.AddPersonalConfigRow();
+
+    private void OnRemovePersonalConfigClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: PersonalConfigMapping item })
+        {
+            _viewModel.RemovePersonalConfigRow(item);
+        }
     }
 
     private async void OnScanClick(object sender, RoutedEventArgs e)
@@ -72,7 +105,7 @@ public partial class MainWindow : Window
         }
 
         var confirm = MessageBox.Show(
-            "确定要对当前系统执行已勾选的安装与优化项目吗？\n执行前会自动记录可回滚项的原始值快照，并写入审计日志。",
+            $"确定要执行已勾选的 {_viewModel.QueuedTotalCount} 项安装与优化任务吗？\n执行前会自动记录可回滚项的原始值快照，并写入审计日志。",
             "确认执行",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -155,10 +188,7 @@ public partial class MainWindow : Window
         await _viewModel.RunMigrationBackupAsync(isExport: false, dryRun: false);
     }
 
-    private async void OnRefreshRunsClick(object sender, RoutedEventArgs e)
-    {
-        await _viewModel.RefreshBackupRunsAsync();
-    }
+    private async void OnRefreshRunsClick(object sender, RoutedEventArgs e) => await _viewModel.RefreshBackupRunsAsync();
 
     private async void OnRevertDryRunClick(object sender, RoutedEventArgs e)
     {
@@ -181,6 +211,12 @@ public partial class MainWindow : Window
 
     private void OnOpenLogsClick(object sender, RoutedEventArgs e) => _viewModel.OpenDirectoryInExplorer("logs");
     private void OnOpenBackupsClick(object sender, RoutedEventArgs e) => _viewModel.OpenDirectoryInExplorer("backups");
-    private void OnRestartAdminClick(object sender, RoutedEventArgs e) => _viewModel.RestartAsAdministrator();
+
+    private void OnRestartAdminClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.IsAdmin) return;
+        _viewModel.RestartAsAdministrator();
+    }
+
     private void OnClearLogsClick(object sender, RoutedEventArgs e) => _viewModel.ClearLogs();
 }
