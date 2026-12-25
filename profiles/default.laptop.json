@@ -1,55 +1,153 @@
 {
-  "schemaVersion": "1.0",
-  "name": "Default Laptop Setup (Template)",
-  "description": "默认笔记本装机与优化示例模板，后续根据你的实际习惯逐项定制。",
+  "schemaVersion": "1.1",
+  "name": "通用笔记本默认方案",
+  "description": "均衡的 Windows 10/11 笔记本重装基础配置：实用软件 + 安全系统优化 + 隐私与广告清理。",
   "settings": {
     "createRestorePointBeforeApply": true,
     "preferLocalInstaller": false,
+    "installStrategy": "PreferWinget",
     "localInstallerDirectory": "./installers",
+    "customInstallRoot": "",
     "stopOnError": false
   },
   "software": [
     {
       "id": "7zip.7zip",
-      "name": "7-Zip",
+      "name": "7-Zip 解压缩",
       "category": "常用工具",
       "enabled": true,
       "source": "Hybrid",
       "wingetId": "7zip.7zip",
-      "localInstaller": {
-        "fileName": "7z-x64.exe",
-        "silentArgs": "/S"
-      }
+      "localInstaller": { "fileName": "7z-x64.exe", "silentArgs": "/S" }
+    },
+    {
+      "id": "voidtools.Everything",
+      "name": "Everything 极速搜索",
+      "category": "常用工具",
+      "enabled": true,
+      "source": "Hybrid",
+      "wingetId": "voidtools.Everything",
+      "localInstaller": { "fileName": "Everything-Setup.exe", "silentArgs": "/S" }
+    },
+    {
+      "id": "Microsoft.PowerToys",
+      "name": "Microsoft PowerToys",
+      "category": "常用工具",
+      "enabled": true,
+      "source": "Winget",
+      "wingetId": "Microsoft.PowerToys"
+    },
+    {
+      "id": "Google.Chrome",
+      "name": "Google Chrome 浏览器",
+      "category": "浏览器",
+      "enabled": true,
+      "source": "Hybrid",
+      "wingetId": "Google.Chrome",
+      "localInstaller": { "fileName": "ChromeStandaloneSetup64.exe", "silentArgs": "/silent /install" }
     },
     {
       "id": "Git.Git",
       "name": "Git",
       "category": "开发工具",
       "enabled": true,
-      "source": "Winget",
-      "wingetId": "Git.Git"
+      "source": "Hybrid",
+      "wingetId": "Git.Git",
+      "localInstaller": { "fileName": "Git-64-bit.exe", "silentArgs": "/VERYSILENT /NORESTART" }
     },
     {
       "id": "Microsoft.VisualStudioCode",
       "name": "Visual Studio Code",
       "category": "开发工具",
-      "enabled": false,
+      "enabled": true,
       "source": "Winget",
       "wingetId": "Microsoft.VisualStudioCode"
+    },
+    {
+      "id": "Microsoft.WindowsTerminal",
+      "name": "Windows Terminal",
+      "category": "开发工具",
+      "enabled": false,
+      "source": "Winget",
+      "wingetId": "Microsoft.WindowsTerminal"
+    },
+    {
+      "id": "VideoLAN.VLC",
+      "name": "VLC 播放器",
+      "category": "影音办公",
+      "enabled": true,
+      "source": "Winget",
+      "wingetId": "VideoLAN.VLC"
+    },
+    {
+      "id": "Tencent.WeChat",
+      "name": "微信 PC 版",
+      "category": "通讯社交",
+      "enabled": false,
+      "source": "Hybrid",
+      "wingetId": "Tencent.WeChat",
+      "localInstaller": { "fileName": "WeChatSetup.exe", "silentArgs": "/S" }
+    },
+    {
+      "id": "CrystalDewWorld.CrystalDiskInfo",
+      "name": "CrystalDiskInfo 硬盘检测",
+      "category": "硬件监测",
+      "enabled": false,
+      "source": "Winget",
+      "wingetId": "CrystalDewWorld.CrystalDiskInfo"
     }
   ],
   "tasks": [
+    { "id": "tweak.explorer.show-file-extensions", "enabled": true },
+    { "id": "tweak.explorer.show-hidden-files", "enabled": true },
+    { "id": "tweak.explorer.open-this-pc", "enabled": true },
+    { "id": "tweak.explorer.classic-context-menu", "enabled": true },
+    { "id": "tweak.taskbar.align-left", "enabled": false },
+    { "id": "tweak.taskbar.hide-widgets", "enabled": true },
+    { "id": "tweak.taskbar.hide-task-view", "enabled": true },
+    { "id": "tweak.taskbar.search-icon-only", "enabled": true },
+    { "id": "tweak.taskbar.hide-copilot", "enabled": true },
+    { "id": "tweak.ads.disable-tips-and-suggestions", "enabled": true },
+    { "id": "tweak.perf.disable-game-dvr", "enabled": true },
+    { "id": "tweak.perf.disable-bg-apps", "enabled": false },
+    { "id": "tweak.perf.reduce-window-animations", "enabled": false },
+    { "id": "tweak.desktop.show-this-pc-icon", "enabled": true },
+    { "id": "tweak.desktop.show-control-panel-icon", "enabled": false },
+    { "id": "tweak.desktop.show-network-icon", "enabled": false },
+    { "id": "tweak.storage.enable-storage-sense", "enabled": true },
+    { "id": "tweak.storage.disable-hibernation", "enabled": false },
+    { "id": "privacy.disable-advertising-id", "enabled": true },
+    { "id": "privacy.disable-tailored-experiences", "enabled": true },
+    { "id": "privacy.disable-telemetry", "enabled": true },
+    { "id": "privacy.wu.no-auto-reboot-with-users", "enabled": true },
+    { "id": "debloat.remove-bloatware-apps", "enabled": false },
+    { "id": "laptop.power.enable-ultimate-performance", "enabled": false },
     {
-      "id": "tweak.explorer.show-file-extensions",
-      "enabled": true
+      "id": "laptop.power.timeouts-ac-dc",
+      "enabled": true,
+      "parameters": {
+        "acMonitorMinutes": "15",
+        "acStandbyMinutes": "30",
+        "dcMonitorMinutes": "5",
+        "dcStandbyMinutes": "15"
+      }
     },
-    {
-      "id": "tweak.explorer.open-this-pc",
-      "enabled": true
-    },
-    {
-      "id": "laptop.power.lid-close-ac-nothing",
-      "enabled": false
-    }
-  ]
+    { "id": "laptop.power.lid-close-ac-nothing", "enabled": false },
+    { "id": "laptop.power.lid-close-dc-sleep", "enabled": true },
+    { "id": "laptop.power.modern-standby-network-disconnect", "enabled": true },
+    { "id": "laptop.display.enable-night-light", "enabled": false }
+  ],
+  "backup": {
+    "backupDirectory": "./migration-backup",
+    "includeDrivers": true,
+    "includeWifiProfiles": true,
+    "includeEnvironmentVariables": true,
+    "includePersonalConfigs": true,
+    "personalConfigs": [
+      { "name": "Git 全局配置", "sourcePath": "%USERPROFILE%\\.gitconfig", "isDirectory": false, "enabled": true },
+      { "name": "SSH 密钥与配置", "sourcePath": "%USERPROFILE%\\.ssh", "isDirectory": true, "enabled": true },
+      { "name": "VS Code 用户配置", "sourcePath": "%APPDATA%\\Code\\User\\settings.json", "isDirectory": false, "enabled": true },
+      { "name": "PowerShell 配置文件", "sourcePath": "%USERPROFILE%\\Documents\\WindowsPowerShell", "isDirectory": true, "enabled": true }
+    ]
+  }
 }

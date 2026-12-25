@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "1.1",
+  "name": "轻薄本续航优先方案",
+  "description": "面向轻薄本/移动办公：禁用后台冗余应用与广告、电池合盖即睡、现代待机断网防放包发热掉电。",
+  "settings": {
+    "createRestorePointBeforeApply": true,
+    "preferLocalInstaller": false,
+    "installStrategy": "PreferWinget",
+    "localInstallerDirectory": "./installers",
+    "customInstallRoot": "",
+    "stopOnError": false
+  },
+  "software": [
+    { "id": "7zip.7zip", "name": "7-Zip 解压缩", "category": "常用工具", "enabled": true, "source": "Hybrid", "wingetId": "7zip.7zip" },
+    { "id": "voidtools.Everything", "name": "Everything 极速搜索", "category": "常用工具", "enabled": true, "source": "Winget", "wingetId": "voidtools.Everything" },
+    { "id": "Google.Chrome", "name": "Google Chrome 浏览器", "category": "浏览器", "enabled": true, "source": "Winget", "wingetId": "Google.Chrome" },
+    { "id": "Git.Git", "name": "Git", "category": "开发工具", "enabled": true, "source": "Winget", "wingetId": "Git.Git" },
+    { "id": "Microsoft.VisualStudioCode", "name": "Visual Studio Code", "category": "开发工具", "enabled": true, "source": "Winget", "wingetId": "Microsoft.VisualStudioCode" }
+  ],
+  "tasks": [
+    { "id": "tweak.explorer.show-file-extensions", "enabled": true },
+    { "id": "tweak.explorer.open-this-pc", "enabled": true },
+    { "id": "tweak.taskbar.hide-widgets", "enabled": true },
+    { "id": "tweak.taskbar.hide-copilot", "enabled": true },
+    { "id": "tweak.ads.disable-tips-and-suggestions", "enabled": true },
+    { "id": "tweak.perf.disable-game-dvr", "enabled": true },
+    { "id": "tweak.perf.disable-bg-apps", "enabled": true },
+    { "id": "tweak.desktop.show-this-pc-icon", "enabled": true },
+    { "id": "tweak.storage.enable-storage-sense", "enabled": true },
+    { "id": "privacy.disable-advertising-id", "enabled": true },
+    { "id": "privacy.disable-tailored-experiences", "enabled": true },
+    { "id": "privacy.disable-telemetry", "enabled": true },
+    { "id": "privacy.wu.no-auto-reboot-with-users", "enabled": true },
+    {
+      "id": "laptop.power.timeouts-ac-dc",
+      "enabled": true,
+      "parameters": {
+        "acMonitorMinutes": "10",
+        "acStandbyMinutes": "20",
+        "dcMonitorMinutes": "3",
+        "dcStandbyMinutes": "10"
+      }
+    },
+    { "id": "laptop.power.lid-close-dc-sleep", "enabled": true },
+    { "id": "laptop.power.modern-standby-network-disconnect", "enabled": true }
+  ]
+}

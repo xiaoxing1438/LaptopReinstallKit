@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.1",
+  "name": "游戏本性能释放方案",
+  "description": "面向长期插电/外接显示器的游戏本：开启卓越性能、插电合盖不休眠、关闭休眠释放 C 盘空间与关闭 GameDVR 录屏开销。",
+  "settings": {
+    "createRestorePointBeforeApply": true,
+    "preferLocalInstaller": false,
+    "installStrategy": "PreferWinget",
+    "localInstallerDirectory": "./installers",
+    "customInstallRoot": "D:\\Apps",
+    "stopOnError": false
+  },
+  "software": [
+    { "id": "7zip.7zip", "name": "7-Zip 解压缩", "category": "常用工具", "enabled": true, "source": "Hybrid", "wingetId": "7zip.7zip" },
+    { "id": "voidtools.Everything", "name": "Everything 极速搜索", "category": "常用工具", "enabled": true, "source": "Winget", "wingetId": "voidtools.Everything" },
+    { "id": "Google.Chrome", "name": "Google Chrome 浏览器", "category": "浏览器", "enabled": true, "source": "Winget", "wingetId": "Google.Chrome" },
+    { "id": "Valve.Steam", "name": "Steam", "category": "游戏平台", "enabled": false, "source": "Winget", "wingetId": "Valve.Steam" },
+    { "id": "Guru3D.Afterburner", "name": "MSI Afterburner", "category": "硬件监测", "enabled": false, "source": "Winget", "wingetId": "Guru3D.Afterburner" },
+    { "id": "CrystalDewWorld.CrystalDiskInfo", "name": "CrystalDiskInfo 硬盘检测", "category": "硬件监测", "enabled": true, "source": "Winget", "wingetId": "CrystalDewWorld.CrystalDiskInfo" }
+  ],
+  "tasks": [
+    { "id": "tweak.explorer.show-file-extensions", "enabled": true },
+    { "id": "tweak.explorer.show-hidden-files", "enabled": true },
+    { "id": "tweak.explorer.open-this-pc", "enabled": true },
+    { "id": "tweak.explorer.classic-context-menu", "enabled": true },
+    { "id": "tweak.taskbar.hide-widgets", "enabled": true },
+    { "id": "tweak.taskbar.hide-copilot", "enabled": true },
+    { "id": "tweak.ads.disable-tips-and-suggestions", "enabled": true },
+    { "id": "tweak.perf.disable-game-dvr", "enabled": true },
+    { "id": "tweak.perf.reduce-window-animations", "enabled": true },
+    { "id": "tweak.desktop.show-this-pc-icon", "enabled": true },
+    { "id": "tweak.storage.enable-storage-sense", "enabled": true },
+    { "id": "tweak.storage.disable-hibernation", "enabled": true },
+    { "id": "privacy.disable-advertising-id", "enabled": true },
+    { "id": "privacy.disable-telemetry", "enabled": true },
+    { "id": "privacy.wu.no-auto-reboot-with-users", "enabled": true },
+    { "id": "laptop.power.enable-ultimate-performance", "enabled": true },
+    {
+      "id": "laptop.power.timeouts-ac-dc",
+      "enabled": true,
+      "parameters": {
+        "acMonitorMinutes": "30",
+        "acStandbyMinutes": "0",
+        "dcMonitorMinutes": "5",
+        "dcStandbyMinutes": "15"
+      }
+    },
+    { "id": "laptop.power.lid-close-ac-nothing", "enabled": true },
+    { "id": "laptop.power.lid-close-dc-sleep", "enabled": true }
+  ]
+}
