@@ -29,7 +29,6 @@ public sealed class LocalInstallerSoftwareProvider : ISoftwareProvider
         TaskExecutionContext context,
         CancellationToken cancellationToken = default)
     {
-        // Local installer itself does not maintain a global package database; Winget or future uninstall-registry check handles detection.
         return Task.FromResult(false);
     }
 
@@ -62,11 +61,17 @@ public sealed class LocalInstallerSoftwareProvider : ISoftwareProvider
             }
         }
 
+        var installDir = string.IsNullOrWhiteSpace(context.Settings.CustomInstallRoot)
+            ? string.Empty
+            : Path.Combine(context.Settings.CustomInstallRoot.Trim(), item.CustomInstallSubFolder ?? item.Id);
+
+        var expandedArgs = (cfg.SilentArgs ?? string.Empty).Replace("{installDir}", installDir, StringComparison.OrdinalIgnoreCase);
+
         var isMsi = fullPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
         var fileName = isMsi ? "msiexec.exe" : fullPath;
         var args = isMsi
-            ? $"/i \"{fullPath}\" {(string.IsNullOrWhiteSpace(cfg.SilentArgs) ? "/qn /norestart" : cfg.SilentArgs)}"
-            : cfg.SilentArgs;
+            ? $"/i \"{fullPath}\" {(string.IsNullOrWhiteSpace(expandedArgs) ? "/qn /norestart" : expandedArgs)}"
+            : expandedArgs;
 
         if (context.DryRun)
         {

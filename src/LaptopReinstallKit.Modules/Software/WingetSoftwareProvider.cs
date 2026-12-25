@@ -62,7 +62,8 @@ public sealed class WingetSoftwareProvider : ISoftwareProvider
                 "未配置 WingetId");
         }
 
-        var args = $"install --id \"{item.WingetId}\" -e --silent --accept-package-agreements --accept-source-agreements";
+        var locationArg = BuildLocationArg(item, context);
+        var args = $"install --id \"{item.WingetId}\" -e --silent --accept-package-agreements --accept-source-agreements{locationArg}";
         if (context.DryRun)
         {
             context.WriteLog($"[Dry-Run] winget {args}");
@@ -90,5 +91,26 @@ public sealed class WingetSoftwareProvider : ISoftwareProvider
             item.Name,
             ExecutionOutcome.Failed,
             $"Winget 安装失败 (ExitCode={result.ExitCode}): {errorText.Trim()}");
+    }
+
+    public static string BuildLocationArg(SoftwareItemConfig item, TaskExecutionContext context)
+    {
+        if (string.IsNullOrWhiteSpace(context.Settings.CustomInstallRoot))
+        {
+            return string.Empty;
+        }
+
+        var folderName = string.IsNullOrWhiteSpace(item.CustomInstallSubFolder)
+            ? SanitizeFolderName(item.Id)
+            : item.CustomInstallSubFolder;
+
+        var target = Path.Combine(context.Settings.CustomInstallRoot.Trim(), folderName);
+        return $" --location \"{target}\"";
+    }
+
+    private static string SanitizeFolderName(string raw)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        return new string(raw.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
     }
 }
