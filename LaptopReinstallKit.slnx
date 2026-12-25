@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LaptopReinstallKit.Core/LaptopReinstallKit.Core.csproj" />
+    <Project Path="src/LaptopReinstallKit.Modules/LaptopReinstallKit.Modules.csproj" />
+    <Project Path="src/LaptopReinstallKit.Cli/LaptopReinstallKit.Cli.csproj" />
+    <Project Path="src/LaptopReinstallKit.App/LaptopReinstallKit.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LaptopReinstallKit.Tests/LaptopReinstallKit.Tests.csproj" />
+  </Folder>
+</Solution>

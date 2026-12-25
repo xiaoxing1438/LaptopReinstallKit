@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <Version>0.1.0</Version>
+    <Authors>LaptopReinstallKit Contributors</Authors>
+    <Product>LaptopReinstallKit</Product>
+    <Description>Windows laptop post-reinstall setup, optimization, and backup/restore toolkit.</Description>
+  </PropertyGroup>
+</Project>
