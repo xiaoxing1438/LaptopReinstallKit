@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Default Laptop Setup (Template)",
+  "description": "默认笔记本装机与优化示例模板，后续根据你的实际习惯逐项定制。",
+  "settings": {
+    "createRestorePointBeforeApply": true,
+    "preferLocalInstaller": false,
+    "localInstallerDirectory": "./installers",
+    "stopOnError": false
+  },
+  "software": [
+    {
+      "id": "7zip.7zip",
+      "name": "7-Zip",
+      "category": "常用工具",
+      "enabled": true,
+      "source": "Hybrid",
+      "wingetId": "7zip.7zip",
+      "localInstaller": {
+        "fileName": "7z-x64.exe",
+        "silentArgs": "/S"
+      }
+    },
+    {
+      "id": "Git.Git",
+      "name": "Git",
+      "category": "开发工具",
+      "enabled": true,
+      "source": "Winget",
+      "wingetId": "Git.Git"
+    },
+    {
+      "id": "Microsoft.VisualStudioCode",
+      "name": "Visual Studio Code",
+      "category": "开发工具",
+      "enabled": false,
+      "source": "Winget",
+      "wingetId": "Microsoft.VisualStudioCode"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "tweak.explorer.show-file-extensions",
+      "enabled": true
+    },
+    {
+      "id": "tweak.explorer.open-this-pc",
+      "enabled": true
+    },
+    {
+      "id": "laptop.power.lid-close-ac-nothing",
+      "enabled": false
+    }
+  ]
+}

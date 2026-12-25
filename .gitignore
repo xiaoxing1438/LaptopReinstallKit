@@ -1,0 +1,44 @@
+# .NET / Visual Studio
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+*.swp
+*.swo
+*~
+
+# Build & Test artifacts
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+BenchmarkDotNet.Artifacts/
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# Runtime generated data (logs, registry backups, local offline installers)
+logs/
+backups/
+installers/
+!installers/.gitkeep
+profiles/*.local.json
+
+# OS files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
