@@ -32,7 +32,7 @@ artifacts/
 # Runtime generated data (logs, registry backups, local offline installers)
 logs/
 backups/
-installers/
+installers/*
 !installers/.gitkeep
 profiles/*.local.json
 
