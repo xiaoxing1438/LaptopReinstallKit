@@ -1,6 +1,11 @@
 using LaptopReinstallKit.Core.Abstractions;
 using LaptopReinstallKit.Core.Models;
 using LaptopReinstallKit.Core.Services;
+using LaptopReinstallKit.Modules;
+using LaptopReinstallKit.Modules.BackupRestore;
+using LaptopReinstallKit.Modules.LaptopPower;
+using LaptopReinstallKit.Modules.PrivacyDebloat;
+using LaptopReinstallKit.Modules.Software;
 using LaptopReinstallKit.Modules.SystemTweaks;
 using Xunit;
 
@@ -12,7 +17,6 @@ public sealed class CoreEngineTests
     public async Task RegistryTweak_FullLifecycle_CheckBackupApplyVerifyRevert()
     {
         var fakeRegistry = new InMemoryRegistryService();
-        // Initial Windows default: HideFileExt = 1 (extensions hidden)
         fakeRegistry.SetValue(
             RegistryHiveKind.CurrentUser,
             @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
@@ -30,37 +34,79 @@ public sealed class CoreEngineTests
             Tasks = [new TaskItemConfig { Id = task.Metadata.Id, Enabled = true }]
         };
 
-        var ctx = new TaskExecutionContext("run-001", DryRun: false, Path.GetTempPath(), profile.Settings);
+        var tempBase = CreateTempDir();
+        try
+        {
+            var ctx = new TaskExecutionContext("run-001", DryRun: false, tempBase, profile.Settings);
 
-        // 1. Check before apply
-        var before = await task.CheckAsync(ctx);
-        Assert.Equal(TaskCheckStatus.NotApplied, before.Status);
+            var before = await task.CheckAsync(ctx);
+            Assert.Equal(TaskCheckStatus.NotApplied, before.Status);
 
-        // 2. Dry-Run must not mutate registry
-        var dryReport = await orchestrator.ExecuteProfileAsync(profile, ctx with { DryRun = true });
-        Assert.Single(dryReport.Results);
-        Assert.Equal(ExecutionOutcome.DryRunPlanned, dryReport.Results[0].Outcome);
-        Assert.Equal(1, fakeRegistry.GetValue(RegistryHiveKind.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt"));
+            var dryReport = await orchestrator.ExecuteProfileAsync(profile, ctx with { DryRun = true });
+            Assert.Single(dryReport.Results);
+            Assert.Equal(ExecutionOutcome.DryRunPlanned, dryReport.Results[0].Outcome);
+            Assert.Equal(1, fakeRegistry.GetValue(RegistryHiveKind.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt"));
 
-        // 3. Apply and verify
-        var applyReport = await orchestrator.ExecuteProfileAsync(profile, ctx);
-        Assert.Single(applyReport.Results);
-        Assert.Equal(ExecutionOutcome.Succeeded, applyReport.Results[0].Outcome);
-        Assert.Equal(0, fakeRegistry.GetValue(RegistryHiveKind.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt"));
+            var applyReport = await orchestrator.ExecuteProfileAsync(profile, ctx);
+            Assert.Single(applyReport.Results);
+            Assert.Equal(ExecutionOutcome.Succeeded, applyReport.Results[0].Outcome);
+            Assert.Equal(0, fakeRegistry.GetValue(RegistryHiveKind.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt"));
+            Assert.NotNull(applyReport.LogFilePath);
+            Assert.True(File.Exists(applyReport.LogFilePath));
 
-        // 4. Second run should skip idempotently
-        var secondRun = await orchestrator.ExecuteProfileAsync(profile, ctx with { RunId = "run-002" });
-        Assert.Equal(ExecutionOutcome.Skipped, secondRun.Results[0].Outcome);
+            var secondRun = await orchestrator.ExecuteProfileAsync(profile, ctx with { RunId = "run-002" });
+            Assert.Equal(ExecutionOutcome.Skipped, secondRun.Results[0].Outcome);
 
-        // 5. Revert restores original value (1)
-        var revertResults = await orchestrator.RevertRunAsync("run-001", ctx);
-        Assert.Single(revertResults);
-        Assert.Equal(ExecutionOutcome.Reverted, revertResults[0].Outcome);
-        Assert.Equal(1, fakeRegistry.GetValue(RegistryHiveKind.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt"));
+            var revertResults = await orchestrator.RevertRunAsync("run-001", ctx);
+            Assert.Single(revertResults);
+            Assert.Equal(ExecutionOutcome.Reverted, revertResults[0].Outcome);
+            Assert.Equal(1, fakeRegistry.GetValue(RegistryHiveKind.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt"));
+        }
+        finally
+        {
+            Directory.Delete(tempBase, recursive: true);
+        }
     }
 
     [Fact]
-    public async Task HybridSoftwareInstaller_RespectsPreferLocalAndFallback()
+    public async Task ClassicContextMenu_CreatesAndRevertsSubKeyTree()
+    {
+        var reg = new InMemoryRegistryService();
+        var task = new ClassicContextMenuTask(reg);
+        var ctx = new TaskExecutionContext("run-ctx", false, Path.GetTempPath(), new ProfileSettings());
+
+        Assert.Equal(TaskCheckStatus.NotApplied, (await task.CheckAsync(ctx)).Status);
+        var snap = await task.BackupAsync(ctx);
+        Assert.NotNull(snap);
+
+        var apply = await task.ApplyAsync(ctx);
+        Assert.Equal(ExecutionOutcome.Succeeded, apply.Outcome);
+        Assert.Equal(TaskCheckStatus.Applied, (await task.CheckAsync(ctx)).Status);
+
+        var revert = await task.RevertAsync(ctx, snap!);
+        Assert.Equal(ExecutionOutcome.Reverted, revert.Outcome);
+        Assert.Equal(TaskCheckStatus.NotApplied, (await task.CheckAsync(ctx)).Status);
+    }
+
+    [Fact]
+    public void RemoveBloatwareApps_NeverAllowsProtectedStoreOrCoreApps()
+    {
+        var parameters = new Dictionary<string, string>
+        {
+            ["packages"] = "Microsoft.WindowsStore,Microsoft.DesktopAppInstaller,Microsoft.WindowsTerminal,Clipchamp.Clipchamp,Microsoft.BingNews"
+        };
+
+        var safeList = RemoveBloatwareAppsTask.ResolveSafeTargetList(parameters);
+
+        Assert.DoesNotContain(safeList, p => p.Contains("Store", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(safeList, p => p.Contains("AppInstaller", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(safeList, p => p.Contains("WindowsTerminal", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Clipchamp.Clipchamp", safeList);
+        Assert.Contains("Microsoft.BingNews", safeList);
+    }
+
+    [Fact]
+    public async Task HybridSoftwareInstaller_RespectsPreferLocalAndFallback_AndCustomInstallRoot()
     {
         var winget = new FakeSoftwareProvider("Winget", canHandle: true, installed: false, succeed: true);
         var local = new FakeSoftwareProvider("LocalInstaller", canHandle: true, installed: false, succeed: false);
@@ -74,62 +120,222 @@ public sealed class CoreEngineTests
             WingetId = "7zip.7zip"
         };
 
-        var settings = new ProfileSettings { PreferLocalInstaller = true };
+        var settings = new ProfileSettings
+        {
+            InstallStrategy = GlobalInstallStrategy.PreferLocal,
+            CustomInstallRoot = @"D:\Apps"
+        };
         var ctx = new TaskExecutionContext("run-sw", DryRun: false, Path.GetTempPath(), settings);
 
         var result = await installer.InstallAsync(item, ctx);
-
         Assert.Equal(ExecutionOutcome.Succeeded, result.Outcome);
-        Assert.Equal(1, local.InstallCalls);  // Tried local first
-        Assert.Equal(1, winget.InstallCalls); // Fell back to winget
+        Assert.Equal(1, local.InstallCalls);
+        Assert.Equal(1, winget.InstallCalls);
+
+        var locArg = WingetSoftwareProvider.BuildLocationArg(item, ctx);
+        Assert.Contains(@"--location ""D:\Apps\7zip.7zip""", locArg);
     }
 
     [Fact]
-    public async Task ProfileLoader_LoadsAndValidatesDefaultTemplate()
+    public void MigrationBackup_PathMergeDeduplicatesWithoutOverwritingExisting()
     {
-        var tempFile = Path.Combine(Path.GetTempPath(), $"lrk-test-{Guid.NewGuid():N}.json");
+        var existing = new[] { @"C:\Windows\System32", @"C:\Tools\Git\cmd\" };
+        var incoming = new[] { @"C:\Tools\Git\cmd", @"D:\Dev\Python", @"C:\Windows\System32" };
+
+        var merged = MigrationBackupService.MergePathEntries(existing, incoming);
+
+        Assert.Equal(3, merged.Count);
+        Assert.Equal(@"C:\Windows\System32", merged[0]);
+        Assert.Equal(@"C:\Tools\Git\cmd\", merged[1]);
+        Assert.Equal(@"D:\Dev\Python", merged[2]);
+    }
+
+    [Fact]
+    public async Task MigrationBackup_PersonalConfigRoundTrip_ExportsAndRestoresWithBak()
+    {
+        var tempBase = CreateTempDir();
         try
         {
-            var profile = new SetupProfile
+            var srcFile = Path.Combine(tempBase, "sample.gitconfig");
+            await File.WriteAllTextAsync(srcFile, "[user]\nname = original");
+
+            var backupDir = Path.Combine(tempBase, "backup-out");
+            var svc = new MigrationBackupService(new FakeProcessRunner());
+            var mappings = new List<PersonalConfigMapping>
             {
-                Name = "Test Laptop",
-                Software = [new SoftwareItemConfig { Id = "Git.Git", Name = "Git", WingetId = "Git.Git" }],
-                Tasks = [new TaskItemConfig { Id = "tweak.explorer.show-file-extensions", Enabled = true }]
+                new() { Name = "GitConfig", SourcePath = srcFile, IsDirectory = false, Enabled = true }
             };
 
-            await ProfileLoader.SaveToFileAsync(profile, tempFile);
-            var loaded = await ProfileLoader.LoadFromFileAsync(tempFile);
+            var exportRes = await svc.ExportPersonalConfigsAsync(mappings, backupDir, dryRun: false);
+            Assert.True(exportRes.Succeeded);
 
-            Assert.Equal("Test Laptop", loaded.Name);
-            Assert.Single(loaded.Software);
-            Assert.Single(loaded.Tasks);
+            // Simulate fresh OS with different file content
+            await File.WriteAllTextAsync(srcFile, "[user]\nname = fresh");
+
+            var restoreRes = await svc.RestorePersonalConfigsAsync(backupDir, dryRun: false);
+            Assert.True(restoreRes.Succeeded);
+            Assert.Contains("original", await File.ReadAllTextAsync(srcFile));
+            Assert.True(File.Exists(srcFile + ".pre-restore.bak"));
         }
         finally
         {
-            if (File.Exists(tempFile))
+            Directory.Delete(tempBase, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ModuleRegistry_AllBuiltInTasksHaveUniqueIdsAndValidMetadata()
+    {
+        var tasks = ModuleRegistry.CreateBuiltInTasks(new InMemoryRegistryService(), new FakeProcessRunner());
+        Assert.True(tasks.Count >= 25);
+
+        var distinctIds = tasks.Select(t => t.Metadata.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        Assert.Equal(tasks.Count, distinctIds);
+        Assert.All(tasks, t =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(t.Metadata.Name));
+            Assert.False(string.IsNullOrWhiteSpace(t.Metadata.Description));
+        });
+    }
+
+    [Fact]
+    public async Task Orchestrator_RestorePointAndOnlyIdsRetryWorkAsExpected()
+    {
+        var reg = new InMemoryRegistryService();
+        var taskA = new ShowFileExtensionsTask(reg);
+        var taskB = new ShowHiddenFilesTask(reg);
+        var rp = new FakeRestorePointService();
+        var orch = new TaskOrchestrator([taskA, taskB], new InMemoryBackupStore(), restorePointService: rp);
+
+        var profile = new SetupProfile
+        {
+            Name = "RetryTest",
+            Settings = new ProfileSettings { CreateRestorePointBeforeApply = true },
+            Tasks =
+            [
+                new TaskItemConfig { Id = taskA.Metadata.Id, Enabled = true },
+                new TaskItemConfig { Id = taskB.Metadata.Id, Enabled = true }
+            ]
+        };
+
+        var tempBase = CreateTempDir();
+        try
+        {
+            var ctx = new TaskExecutionContext("run-only", DryRun: false, tempBase, profile.Settings);
+            var onlySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { taskB.Metadata.Id };
+
+            var report = await orch.ExecuteProfileAsync(profile, ctx, onlySet);
+
+            Assert.Equal(1, rp.Calls);
+            Assert.Single(report.Results);
+            Assert.Equal(taskB.Metadata.Id, report.Results[0].TaskId);
+        }
+        finally
+        {
+            Directory.Delete(tempBase, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PresetProfiles_AllLoadAndReferenceValidBuiltInTaskIds()
+    {
+        var repoRoot = FindRepoRoot();
+        var profilesDir = Path.Combine(repoRoot, "profiles");
+        Assert.True(Directory.Exists(profilesDir));
+
+        var knownIds = ModuleRegistry
+            .CreateBuiltInTasks(new InMemoryRegistryService(), new FakeProcessRunner())
+            .Select(t => t.Metadata.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var files = Directory.GetFiles(profilesDir, "*.json");
+        Assert.True(files.Length >= 3);
+
+        foreach (var file in files)
+        {
+            var profile = await ProfileLoader.LoadFromFileAsync(file);
+            Assert.False(string.IsNullOrWhiteSpace(profile.Name));
+            foreach (var task in profile.Tasks)
             {
-                File.Delete(tempFile);
+                Assert.Contains(task.Id, knownIds);
             }
         }
     }
 
+    private static string CreateTempDir()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lrk-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, "profiles")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate repository root containing 'profiles' directory.");
+    }
+
     private sealed class InMemoryRegistryService : IRegistryService
     {
-        private readonly Dictionary<string, object> _store = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _keys = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, object> _values = new(StringComparer.OrdinalIgnoreCase);
 
-        private static string Key(RegistryHiveKind hive, string path, string name) => $"{hive}\\{path}\\{name}";
+        private static string SubKeyId(RegistryHiveKind hive, string path) => $"{hive}\\{path}";
+        private static string ValueId(RegistryHiveKind hive, string path, string name) => $"{hive}\\{path}::{name}";
+
+        public bool SubKeyExists(RegistryHiveKind hive, string subKeyPath) => _keys.Contains(SubKeyId(hive, subKeyPath));
+
+        public void CreateSubKey(RegistryHiveKind hive, string subKeyPath)
+        {
+            var parts = subKeyPath.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            var acc = string.Empty;
+            foreach (var part in parts)
+            {
+                acc = string.IsNullOrEmpty(acc) ? part : $"{acc}\\{part}";
+                _keys.Add(SubKeyId(hive, acc));
+            }
+        }
+
+        public void DeleteSubKeyTree(RegistryHiveKind hive, string subKeyPath)
+        {
+            var prefix = SubKeyId(hive, subKeyPath);
+            _keys.RemoveWhere(k => k.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                || k.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase));
+
+            var valKeys = _values.Keys
+                .Where(k => k.StartsWith(prefix + "::", StringComparison.OrdinalIgnoreCase)
+                    || k.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var vk in valKeys)
+            {
+                _values.Remove(vk);
+            }
+        }
 
         public bool ValueExists(RegistryHiveKind hive, string subKeyPath, string valueName) =>
-            _store.ContainsKey(Key(hive, subKeyPath, valueName));
+            _values.ContainsKey(ValueId(hive, subKeyPath, valueName));
 
         public object? GetValue(RegistryHiveKind hive, string subKeyPath, string valueName) =>
-            _store.TryGetValue(Key(hive, subKeyPath, valueName), out var val) ? val : null;
+            _values.TryGetValue(ValueId(hive, subKeyPath, valueName), out var val) ? val : null;
 
-        public void SetValue(RegistryHiveKind hive, string subKeyPath, string valueName, object value, RegistryValueType valueType) =>
-            _store[Key(hive, subKeyPath, valueName)] = value;
+        public void SetValue(RegistryHiveKind hive, string subKeyPath, string valueName, object value, RegistryValueType valueType)
+        {
+            CreateSubKey(hive, subKeyPath);
+            _values[ValueId(hive, subKeyPath, valueName)] = value;
+        }
 
         public void DeleteValue(RegistryHiveKind hive, string subKeyPath, string valueName) =>
-            _store.Remove(Key(hive, subKeyPath, valueName));
+            _values.Remove(ValueId(hive, subKeyPath, valueName));
     }
 
     private sealed class InMemoryBackupStore : IBackupStore
@@ -148,6 +354,30 @@ public sealed class CoreEngineTests
         public Task<IReadOnlyList<RunBackupSummary>> ListRunsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<RunBackupSummary>>(
                 _runs.Values.Select(m => new RunBackupSummary(m.RunId, m.CreatedAtUtc, m.ProfileName, m.Snapshots.Count)).ToList());
+    }
+
+    private sealed class FakeProcessRunner : IProcessRunner
+    {
+        public Task<ProcessRunResult> RunAsync(
+            string fileName,
+            string arguments,
+            string? workingDirectory = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ProcessRunResult(0, string.Empty, string.Empty));
+    }
+
+    private sealed class FakeRestorePointService : ISystemRestorePointService
+    {
+        public int Calls { get; private set; }
+
+        public Task<(bool Succeeded, string Message)> TryCreateRestorePointAsync(
+            string description,
+            bool dryRun,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult((true, "ok"));
+        }
     }
 
     private sealed class FakeSoftwareProvider : ISoftwareProvider
