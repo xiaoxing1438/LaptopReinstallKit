@@ -1,7 +1,7 @@
 <Window x:Class="LaptopReinstallKit.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LaptopReinstallKit — 笔记本重装装机与优化工具"
+        Title="LaptopReinstallKit v0.01 测试开发版 — 笔记本重装装机与优化工具"
         Height="820"
         Width="1260"
         MinHeight="660"
@@ -132,7 +132,7 @@
             </Border>
             <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
               <TextBlock Text="LaptopReinstallKit" FontSize="15" FontWeight="SemiBold" />
-              <TextBlock Text="笔记本装机与优化套件" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+              <TextBlock Text="v0.01 测试开发版" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
             </StackPanel>
           </StackPanel>
 
